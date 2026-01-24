@@ -101,7 +101,7 @@ Calibration Frame Management → Database Update → Reporting → Sky Maps → 
    - Reads FITS headers from all files
    - Moves files to destination directories based on header metadata
    - Handles key-value pairs in file paths and filenames
-   - Logic encapsulated in `common.py` script
+   - FITS header reading and file path parsing logic encapsulated in `common.py` script
 
 2. **Cull**: Quality control filtering
    - Removes images based on quality metrics (HFR, RMS, star count)
@@ -123,6 +123,19 @@ Calibration Frame Management → Database Update → Reporting → Sky Maps → 
 - `cull.py` - Quality control filtering
 - `common.py` - Shared FITS header reading and file path logic
 
+#### `2b. INSERT key-value pairs into FITS headers.bat` (To be created)
+**Purpose**: Insert non-standard key-value pairs from file paths into FITS files
+
+**Process**:
+- Scans FITS files for key-value pairs encoded in directory paths/filenames
+- Inserts these key-value pairs as FITS header keywords
+- Required prerequisite before master calibration frame creation (step `2d`)
+- Can be run retroactively on existing datasets
+
+**Status**: **To be implemented** - Requires careful testing due to file modification risk. Should be a distinct, reusable script that can process any root directory, enabling retroactive cleanup of older datasets.
+
+**Note**: This step is necessary because the master flat/dark/bias creation process (via PixInsight WBPP) does not preserve key-value pairs from file paths. File-based key-value encoding is acceptable for organization, but must be embedded in FITS headers before calibration processing.
+
 #### `2c. MANUAL blink all the FLATS.txt` / `2c. MANUAL blink all the LIGHTS.txt`
 **Purpose**: Reminder files for manual visual inspection using PixInsight's Blink tool
 
@@ -130,8 +143,8 @@ Calibration Frame Management → Database Update → Reporting → Sky Maps → 
 - Visual inspection of flats and lights to identify and remove problematic frames
 - Manual deletion of unwanted files and datasets
 
-**Enhancement Needed**:
-- **FITS Header Insertion**: Before this step, insert any non-standard key-value pairs from file paths into FITS files. This is required because the master flat/dark/bias creation process does not preserve these additional key-value pairs.
+**Future Enhancement**:
+- **Automated Calibration Frame Generation**: After blinking flats, automate the creation of master calibration frames using PixInsight CLI. This would require extensive testing and nuance, but is technically feasible. Would integrate with the deletion step (`2f`) to create a fully automated calibration workflow.
 
 #### `2d. PREPARE copy bias, darks and flats.bat`
 **Purpose**: Manages calibration frame library and distribution
@@ -163,6 +176,12 @@ Uses the same copy function to perform four distinct operations:
 
 2. **WBPP Calibration Directory**:
    - Deletes all contents in `D:\WBPP\_calibration` directory (simple wipe)
+
+**Enhancement Needed**:
+- **Safety Check**: Before deletion, verify that corresponding entries exist in the calibration libraries (`_Bias Library`, `_Dark Library`, `_Flat Stash`) for the raw calibration files being deleted. This ensures no data loss.
+
+**Future Automation Opportunity**:
+- **Integrated Calibration Workflow**: This deletion step could be part of a fully automated process: create master calibration frames (via PixInsight CLI after blinking), copy to libraries, verify library entries, then automatically clean up raw files. This would create a seamless pipeline from raw calibration frames to library-ready masters.
 
 **Script**: `prepare-delete-calibration.py`
 
@@ -219,12 +238,15 @@ Uses the same copy function to perform four distinct operations:
 
 **Script**: `astrophotography-visualization.py`
 
-#### `2i. Backup to X.lnk`
+#### `2i. BACKUP to X.bat`
 **Purpose**: Backup to external drive
 
 **Process**:
-- Link to batch script on external drive
-- Uses Robocopy to copy files from astrophotography directories to backup location
+- Uses Robocopy to mirror directories to external drive X:
+  - `F:\Astrophotography` → `X:\Astrophotography` (mirror with 32 threads)
+  - `F:\Photography` → `X:\Photography` (mirror with 32 threads)
+- `/MIR` flag creates a mirror (deletes files on destination that don't exist on source)
+- `/MT:32` enables multithreaded copying with 32 threads for faster performance
 
 **Status**: Works fine, just run it
 
@@ -240,18 +262,6 @@ Uses the same copy function to perform four distinct operations:
 - **Purpose**: Information reporting - what's in data directories, what needs masters, what's processing, what's baking
 - **Status**: Useful, may be worth keeping
 - **Script**: `report.py`
-
-#### `3b. PREPARE +ALL+ update, accepted, csv and totals RARE.bat`
-- **Purpose**: Comprehensive update across all data
-- **Status**: **Super risky, never run** - user will handle deletion
-
-#### `3c. PREPARE update livestack RARE.bat`
-- **Purpose**: Live stack updates
-- **Status**: Not used (no longer doing live stacks) - user will handle deletion
-
-#### `3d. REPORT csv and totals update.bat`
-- **Purpose**: CSV and totals reporting
-- **Status**: Not run anymore - user will handle deletion
 
 ---
 
@@ -338,14 +348,13 @@ Uses the same copy function to perform four distinct operations:
 
 ### Data Files
 - `astrophotography.sqlite`: Custom astrophotography database (copy)
-- `astrophotography - backup.sqlite`: Backup of astrophotography database
 - `desired-*.csv`: CSV files for desired exposure counts per profile
 
 ### Output Files
 - `skymap-*.png`: Generated sky maps for different focal length ranges
 
 ### Utilities
-- `sqlite3.exe`: SQLite command-line tool for database access
+- `sqlite3.exe`: SQLite command-line tool for database access (installed in user PATH at `%USERPROFILE%\bin`)
 
 ---
 
@@ -355,11 +364,16 @@ Uses the same copy function to perform four distinct operations:
 
 1. **Key-Value Pair Preservation** (`2a`):
    - Preserve non-excluded key-value pairs from file paths during move operation
-   - Consider inserting into FITS headers for consistency (with appropriate risk assessment)
+   - Insert key-value pairs into FITS headers for consistency (see `2b` below)
+   - This is the right approach but requires careful testing due to file modification risk
+   - Should be implemented as a distinct, reusable script that can process any root directory
+   - Enables retroactive cleanup of older datasets that have path-encoded metadata
 
-2. **FITS Header Insertion** (Before `2c`):
+2. **FITS Header Insertion** (`2b` - To be created):
    - Insert non-standard key-value pairs from file paths into FITS files
-   - Required for master flat/dark/bias creation process
+   - Required prerequisite before master flat/dark/bias creation process (`2d`)
+   - Must be a distinct, reusable script for retroactive processing
+   - Requires extensive testing due to file modification risk
 
 3. **Calibration Frame Copy Refactoring** (`2d`):
    - Break up four distinct operations into separate, clear functions
@@ -412,13 +426,14 @@ The `scripts/` subdirectory contains Python scripts that implement the core logi
 ### Typical Nightly Workflow (Stage 2)
 1. Capture images with NINA → Raw directory
 2. Run `2a` → Move and cull images
-3. Run `2c` → Manually blink flats and lights
-4. Run `2d` → Copy calibration frames
-5. Run `2f` → Delete processed raw data
-6. Run `2f` (manual) → Move from Blink to Data (if calibration frames exist)
-7. Run `2g` → Update databases and generate reports
-8. Run `2h` → Update sky maps (optional, fun)
-9. Run `2i` → Backup to external drive
+3. Run `2b` → Insert key-value pairs into FITS headers (when implemented)
+4. Run `2c` → Manually blink flats and lights
+5. Run `2d` → Copy calibration frames
+6. Run `2f` → Delete processed raw data
+7. Run `2f` (manual) → Move from Blink to Data (if calibration frames exist)
+8. Run `2g` → Update databases and generate reports
+9. Run `2h` → Update sky maps (optional, fun)
+10. Run `2i` → Backup to external drive
 
 ### Periodic Workflow (Stage 4)
 - Run `4a` → Update targets when adding new imaging targets
