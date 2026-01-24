@@ -1,0 +1,8 @@
+xmltodict
+xisf==0.9.5
+psutil
+astropy
+requests
+coverage
+matplotlib
+tqdm>=4.60.0
